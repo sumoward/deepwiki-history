@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "DeepWiki History",
+  "version": "0.1.0",
+  "description": "Persist DeepWiki Q&A chat threads locally across reloads and export any thread to Markdown (CognitionAI/deepwiki#26).",
+  "permissions": ["storage"],
+  "host_permissions": ["https://deepwiki.com/*"],
+  "action": {
+    "default_title": "DeepWiki History",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://deepwiki.com/*"],
+      "js": ["lib/threads.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
