@@ -50,7 +50,7 @@ describe("DeepWikiHistory helpers", () => {
 describe("reconcileSnapshot", () => {
   const first = { question: "Repeat this?", answer: "First reply" };
   const second = { question: "Repeat this?", answer: "Draft" };
-  const final = { ...second, answer: "Final reply" };
+  const final = { ...second, answer: "Draft, now complete" };
 
   it("updates only the streaming turn and preserves intentionally repeated questions", () => {
     const initial = reconcileSnapshot({}, repo, [first, second], initialTime);
@@ -66,8 +66,16 @@ describe("reconcileSnapshot", () => {
     const third = { question: "One more?", answer: "Yes" };
     const initial = reconcileSnapshot({}, repo, [third, first, second], initialTime);
     const next = reconcileSnapshot(initial, repo, [first, final, third], later);
-    expect(next[repo].map(({ answer }) => answer)).toEqual(["Yes", "First reply", "Final reply", "Yes"]);
+    expect(next[repo].map(({ answer }) => answer)).toEqual(["Yes", "First reply", final.answer, "Yes"]);
     expect(new Set(next[repo].map(({ id }) => id)).size).toBe(4);
+  });
+
+  it("retains different answers to the same question from separate tabs", () => {
+    const initial = reconcileSnapshot({}, repo, [first], initialTime);
+    const next = reconcileSnapshot(initial, repo, [second], later);
+    expect(next[repo]).toHaveLength(2);
+    expect(next[repo][0]).toBe(initial[repo][0]);
+    expect(next[repo][1]).toMatchObject(second);
   });
 
   it("appends a snapshot without overlap and ignores empty input", () => {
