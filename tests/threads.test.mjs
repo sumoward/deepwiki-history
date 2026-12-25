@@ -95,6 +95,16 @@ describe("reconcileSnapshot", () => {
     expect(next[repo][1]).toEqual({ ...initial[repo][1], answer: "Done", updatedAt: later });
   });
 
+  it("updates a non-prefix streaming rewrite after an exact preceding turn", () => {
+    const draft = { question: "Where is this documented?", answer: "The [README]" };
+    const rewritten = { ...draft, answer: "The README (docs/index.md)" };
+    const initial = reconcileSnapshot({}, repo, [first, draft], initialTime);
+    const next = reconcileSnapshot(initial, repo, [first, rewritten], later);
+    expect(next[repo]).toHaveLength(2);
+    expect(next[repo][0]).toBe(initial[repo][0]);
+    expect(next[repo][1]).toEqual({ ...initial[repo][1], answer: rewritten.answer, updatedAt: later });
+  });
+
   it("appends a snapshot without overlap and ignores empty input", () => {
     const initial = reconcileSnapshot({}, repo, [first], initialTime);
     const other = { question: "Unrelated", answer: "New reply" };
