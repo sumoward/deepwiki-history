@@ -85,6 +85,16 @@ describe("reconcileSnapshot", () => {
     expect(reconcileSnapshot(initial, repo, [first, second], later)).toBe(initial);
   });
 
+  it("updates a matching tail draft even when an older answer already matches exactly", () => {
+    const done = { question: "Q", answer: "Done" };
+    const draft = { question: "Q", answer: "Do" };
+    const initial = reconcileSnapshot({}, repo, [done, draft], initialTime);
+    const next = reconcileSnapshot(initial, repo, [done], later);
+    expect(next[repo]).toHaveLength(2);
+    expect(next[repo][0]).toBe(initial[repo][0]);
+    expect(next[repo][1]).toEqual({ ...initial[repo][1], answer: "Done", updatedAt: later });
+  });
+
   it("appends a snapshot without overlap and ignores empty input", () => {
     const initial = reconcileSnapshot({}, repo, [first], initialTime);
     const other = { question: "Unrelated", answer: "New reply" };
