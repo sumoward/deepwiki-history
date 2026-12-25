@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Run tests
+        run: bun test
+      - name: Check JavaScript syntax
+        run: |
+          find . -path './.git' -prune -o -type f \( -name '*.js' -o -name '*.mjs' \) -print0 \
+            | xargs -0 -r -n 1 sh -c 'node --check "$0" && printf "Syntax OK: %s\n" "$0"'
+      - name: Validate extension manifest
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+          if (manifest.manifest_version !== 3) throw new Error("Expected Manifest V3");
+          const files = [
+            manifest.background.service_worker,
+            manifest.action.default_popup,
+            ...manifest.content_scripts.flatMap(({ js, css }) => [...(js ?? []), ...(css ?? [])]),
+          ];
+          for (const file of files) {
+            if (!fs.statSync(file).isFile()) throw new Error(`Not a file: ${file}`);
+          }
+          console.log("Manifest JSON valid; MV3 references exist");
+          NODE
