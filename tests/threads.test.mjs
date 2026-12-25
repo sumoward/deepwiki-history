@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import threadsLib from "../lib/threads.js";
 
-const { extractRepoKey, upsertExchange, threadToMarkdown } = threadsLib;
+const { extractRepoKey, parseDeepWikiRepo, upsertExchange, reconcileSnapshot, threadToMarkdown } = threadsLib;
+
+const repo = "owner/repo";
+const initialTime = "2026-12-22T10:00:00Z";
+const later = "2026-12-22T10:01:00Z";
 
 describe("DeepWikiHistory helpers", () => {
   it("extracts owner/repo from deepwiki URLs", () => {
@@ -22,6 +26,17 @@ describe("DeepWikiHistory helpers", () => {
     expect(store["owner/repo"]).toHaveLength(2);
   });
 
+  it("accepts only HTTPS DeepWiki hosts", () => {
+    expect(parseDeepWikiRepo("https://www.deepwiki.com/owner/repo")).toBe(repo);
+    for (const url of [
+      "http://deepwiki.com/owner/repo",
+      "javascript:deepwiki.com/owner/repo",
+      "https://evildeepwiki.com/owner/repo",
+      "https://foo.deepwiki.com/owner/repo",
+      "not a URL",
+    ]) expect(parseDeepWikiRepo(url)).toBeNull();
+  });
+
   it("exports clean Markdown", () => {
     const md = threadToMarkdown("owner/repo", [
       { question: "What is X?", answer: "X is a tool.", updatedAt: "2026-12-22T10:00:00Z" },
@@ -29,5 +44,47 @@ describe("DeepWikiHistory helpers", () => {
     expect(md).toContain("# DeepWiki Q&A — owner/repo");
     expect(md).toContain("## Q: What is X?");
     expect(md).toContain("X is a tool.");
+  });
+});
+
+describe("reconcileSnapshot", () => {
+  const first = { question: "Repeat this?", answer: "First reply" };
+  const second = { question: "Repeat this?", answer: "Draft" };
+  const final = { ...second, answer: "Final reply" };
+
+  it("updates only the streaming turn and preserves intentionally repeated questions", () => {
+    const initial = reconcileSnapshot({}, repo, [first, second], initialTime);
+    const next = reconcileSnapshot(initial, repo, [first, final], later);
+    expect(next[repo]).toHaveLength(2);
+    expect(next[repo][0]).toBe(initial[repo][0]);
+    expect(next[repo][1]).toEqual({ ...initial[repo][1], ...final, updatedAt: later });
+    expect(initial[repo][1].answer).toBe("Draft");
+    expect(reconcileSnapshot(next, repo, [first, final], later)).toBe(next);
+  });
+
+  it("uses the longest suffix/prefix match and appends only the remainder", () => {
+    const third = { question: "One more?", answer: "Yes" };
+    const initial = reconcileSnapshot({}, repo, [third, first, second], initialTime);
+    const next = reconcileSnapshot(initial, repo, [first, final, third], later);
+    expect(next[repo].map(({ answer }) => answer)).toEqual(["Yes", "First reply", "Final reply", "Yes"]);
+    expect(new Set(next[repo].map(({ id }) => id)).size).toBe(4);
+  });
+
+  it("appends a snapshot without overlap and ignores empty input", () => {
+    const initial = reconcileSnapshot({}, repo, [first], initialTime);
+    const other = { question: "Unrelated", answer: "New reply" };
+    expect(reconcileSnapshot(initial, repo, [other], initialTime)[repo]).toHaveLength(2);
+    expect(reconcileSnapshot(initial, repo, [], later)).toBe(initial);
+    expect(reconcileSnapshot(initial, repo, [{ question: " ", answer: " " }], later)).toBe(initial);
+  });
+
+  it("keeps the newest 200 without duplicating an oversized transcript on the next update", () => {
+    const turns = Array.from({ length: 201 }, (_, i) => ({ question: `Question ${i}`, answer: `Reply ${i}` }));
+    const initial = reconcileSnapshot({}, repo, turns, initialTime);
+    const next = reconcileSnapshot(initial, repo, [...turns, first], later);
+    expect(initial[repo]).toHaveLength(200);
+    expect(next[repo]).toHaveLength(200);
+    expect(next[repo][0]).toBe(initial[repo][1]);
+    expect(next[repo].at(-1).question).toBe(first.question);
   });
 });

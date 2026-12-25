@@ -1,5 +1,53 @@
 /* global chrome, DeepWikiHistory */
 const STORAGE_KEY = "deepwiki_threads_v1";
+const filter = document.getElementById("filter");
+const list = document.getElementById("list");
+const statusBanner = document.getElementById("status");
+let renderVersion = 0;
+let confirmation = null;
+let confirmationTimer;
+let mutationPending = false;
+
+function showStatus(message, kind = "info") {
+  statusBanner.dataset.kind = kind;
+  statusBanner.textContent = message;
+  statusBanner.hidden = !message;
+}
+
+function updateConfirmButtons() {
+  for (const button of document.querySelectorAll("[data-confirm-key]")) {
+    button.textContent = button.dataset.confirmKey === confirmation ? "Confirm?" : button.dataset.label;
+    button.disabled = mutationPending;
+  }
+}
+
+async function confirmMutation(key, message, success) {
+  if (mutationPending) return;
+  clearTimeout(confirmationTimer);
+  if (confirmation !== key) {
+    confirmation = key;
+    updateConfirmButtons();
+    confirmationTimer = setTimeout(() => {
+      confirmation = null;
+      updateConfirmButtons();
+    }, 3000);
+    return;
+  }
+
+  confirmation = null;
+  mutationPending = true;
+  updateConfirmButtons();
+  try {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result?.ok) throw new Error(result?.error || "No response from the extension.");
+    showStatus(success);
+  } catch (error) {
+    showStatus(`Could not update history: ${error.message}`, "error");
+  } finally {
+    mutationPending = false;
+    updateConfirmButtons();
+  }
+}
 
 function downloadMarkdown(repoKey, exchanges) {
   const md = DeepWikiHistory.threadToMarkdown(repoKey, exchanges);
@@ -8,15 +56,26 @@ function downloadMarkdown(repoKey, exchanges) {
   const a = document.createElement("a");
   a.href = url;
   a.download = `deepwiki-${repoKey.replace("/", "-")}.md`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    a.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 async function render() {
-  const query = (document.getElementById("filter").value || "").trim().toLowerCase();
-  const list = document.getElementById("list");
-  const data = await chrome.storage.local.get(STORAGE_KEY);
-  const threads = data[STORAGE_KEY] || {};
+  const version = ++renderVersion;
+  const query = filter.value.trim().toLowerCase();
+  let threads;
+  try {
+    const data = await chrome.storage.local.get(STORAGE_KEY);
+    threads = data[STORAGE_KEY] || {};
+  } catch (error) {
+    if (version === renderVersion) showStatus(`Could not load history: ${error.message}`, "read-error");
+    return;
+  }
+  if (version !== renderVersion) return;
+  if (statusBanner.dataset.kind === "read-error") showStatus("");
   const entries = Object.entries(threads).filter(([repo, items]) => {
     if (!query) return true;
     if (repo.toLowerCase().includes(query)) return true;
@@ -56,15 +115,23 @@ async function render() {
 
     const exportBtn = document.createElement("button");
     exportBtn.textContent = "Export .md";
-    exportBtn.addEventListener("click", () => downloadMarkdown(repo, items));
+    exportBtn.addEventListener("click", () => {
+      try {
+        downloadMarkdown(repo, items);
+        showStatus("Markdown export started.");
+      } catch (error) {
+        showStatus(`Could not export Markdown: ${error.message}`, "error");
+      }
+    });
 
     const delBtn = document.createElement("button");
-    delBtn.textContent = "Delete";
-    delBtn.addEventListener("click", async () => {
-      delete threads[repo];
-      await chrome.storage.local.set({ [STORAGE_KEY]: threads });
-      render();
-    });
+    const key = `delete:${repo}`;
+    delBtn.dataset.confirmKey = key;
+    delBtn.dataset.label = "Delete";
+    delBtn.title = `Delete saved history for ${repo}`;
+    delBtn.addEventListener("click", () =>
+      confirmMutation(key, { type: "DELETE_REPO", repo }, `Deleted saved history for ${repo}.`),
+    );
 
     btns.append(exportBtn, delBtn);
     head.append(link, btns);
@@ -77,11 +144,14 @@ async function render() {
     card.append(head, meta);
     list.appendChild(card);
   }
+  updateConfirmButtons();
 }
 
-document.getElementById("filter").addEventListener("input", render);
-document.getElementById("clear-all").addEventListener("click", async () => {
-  await chrome.storage.local.set({ [STORAGE_KEY]: {} });
-  render();
+filter.addEventListener("input", render);
+document.getElementById("clear-all").addEventListener("click", () =>
+  confirmMutation("clear", { type: "CLEAR_ALL" }, "Cleared all saved history."),
+);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && Object.hasOwn(changes, STORAGE_KEY)) render();
 });
 render();

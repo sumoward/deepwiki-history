@@ -16,14 +16,17 @@
       button { font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid #d0d7de; background: #f6f8fa; cursor: pointer; }
       button:hover { background: #eaeef2; }
       .empty { font-size: 12px; color: #57606a; padding: 16px 0; text-align: center; }
+      #status { font-size: 12px; margin-bottom: 10px; padding: 6px 8px; border-radius: 6px; background: #ddf4ff; }
+      #status[data-kind$="error"] { background: #ffebe9; color: #82071e; }
     </style>
   </head>
   <body>
     <header>
       <h1>DeepWiki History</h1>
-      <button id="clear-all" title="Clear all saved threads">Clear all</button>
+      <button id="clear-all" data-confirm-key="clear" data-label="Clear all" title="Clear all saved threads">Clear all</button>
     </header>
-    <input id="filter" type="search" placeholder="Filter by repo or question text..." />
+    <input id="filter" type="search" aria-label="Search saved DeepWiki history" placeholder="Filter by repo, question, or answer..." />
+    <div id="status" role="status" hidden></div>
     <div id="list"></div>
     <script src="lib/threads.js"></script>
     <script src="popup.js"></script>
