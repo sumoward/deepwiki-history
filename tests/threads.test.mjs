@@ -78,6 +78,13 @@ describe("reconcileSnapshot", () => {
     expect(next[repo][1]).toMatchObject(second);
   });
 
+  it("does not append a restored older chat already stored before newer turns", () => {
+    const earlier = { question: "Before the restored chat?", answer: "Earlier answer" };
+    const newer = { question: "After the restored chat?", answer: "Newer answer" };
+    const initial = reconcileSnapshot({}, repo, [earlier, first, second, newer], initialTime);
+    expect(reconcileSnapshot(initial, repo, [first, second], later)).toBe(initial);
+  });
+
   it("appends a snapshot without overlap and ignores empty input", () => {
     const initial = reconcileSnapshot({}, repo, [first], initialTime);
     const other = { question: "Unrelated", answer: "New reply" };
