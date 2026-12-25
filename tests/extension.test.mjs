@@ -70,7 +70,7 @@ describe("content capture", () => {
     };
   }
 
-  it("scans initially, pairs only within the chat, retries errors, and saves identical text after navigation", async () => {
+  it("scans initially, pairs only within the chat, and retries errors", async () => {
     const chat = {};
     const nodes = [
       message("user", exchange.question, chat),
@@ -96,10 +96,45 @@ describe("content capture", () => {
     capture.onMutation();
     await capture.timers.flush();
     expect(sent).toHaveLength(2);
+  });
+
+  it("waits for the previous repo's transcript to change or clear after SPA navigation", async () => {
+    const chat = {};
+    const question = message("user", exchange.question, chat);
+    const answer = message("assistant", exchange.answer, chat);
+    const nodes = [question, answer];
+    const sent = [];
+    const capture = start(nodes, {
+      runtime: { async sendMessage(snapshot) { sent.push(snapshot); return { ok: true }; } },
+    });
+    await capture.timers.flush();
     capture.window.location.href = "https://deepwiki.com/owner/two";
     capture.listeners.currententrychange();
     await capture.timers.flush();
-    expect(sent.at(-1)).toEqual({ ...sent[0], repo: "owner/two" });
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent.map(({ repo }) => repo)).toEqual(["owner/one"]);
+
+    answer.innerText = "Answer from repo two.";
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent[1]).toEqual({
+      type: "UPSERT_SNAPSHOT",
+      repo: "owner/two",
+      exchanges: [{ ...exchange, answer: answer.innerText }],
+    });
+
+    capture.window.location.href = "https://deepwiki.com/owner/three";
+    capture.listeners.currententrychange();
+    await capture.timers.flush();
+    nodes.length = 0;
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent).toHaveLength(2);
+    nodes.push(question, answer);
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent[2]).toEqual({ ...sent[1], repo: "owner/three" });
   });
 
   it("skips an empty transcript and uses storage only when runtime messaging is unavailable", async () => {

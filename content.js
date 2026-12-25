@@ -7,6 +7,8 @@
   const MESSAGE = `${QUESTION}, ${ANSWER}`;
   let lastRepo = null;
   let lastSignature = "";
+  let lastCollectedSignature = "";
+  let staleSignature = "";
 
   function collectVisibleExchanges() {
     const pairs = [];
@@ -42,15 +44,17 @@
 
   async function syncNow() {
     const repo = DeepWikiHistory.parseDeepWikiRepo(window.location.href);
+    const pairs = repo ? collectVisibleExchanges() : [];
+    const signature = pairs.length ? JSON.stringify(pairs) : "";
     if (repo !== lastRepo) {
+      staleSignature = repo && lastRepo !== null ? lastCollectedSignature : "";
       lastRepo = repo;
       lastSignature = "";
     }
-    if (!repo) return;
-    const pairs = collectVisibleExchanges();
-    if (!pairs.length) return;
-    const signature = JSON.stringify(pairs);
-    if (signature === lastSignature) return;
+    lastCollectedSignature = signature;
+    if (staleSignature && signature === staleSignature) return;
+    staleSignature = "";
+    if (!signature || signature === lastSignature) return;
     await saveSnapshot(repo, pairs);
     lastSignature = signature;
   }
