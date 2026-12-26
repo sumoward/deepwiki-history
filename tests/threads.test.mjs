@@ -92,6 +92,23 @@ describe("reconcileSnapshot", () => {
     expect(reconcileSnapshot(initial, repo, [first, second], later)).toBe(initial);
   });
 
+  it("appends only the follow-up in an older search and updates its streaming answer", () => {
+    const newer = { question: "From a newer search?", answer: "Newer answer" };
+    const followUp = { question: first.question, answer: "A fresh answer" };
+    const completed = { ...followUp, answer: "A fresh answer, now complete" };
+    const initial = reconcileSnapshot({}, repo, [first, second, newer], initialTime);
+    const followedUp = reconcileSnapshot(initial, repo, [first, second, followUp], later);
+    expect(followedUp[repo].map(({ answer }) => answer)).toEqual([
+      first.answer, second.answer, newer.answer, followUp.answer,
+    ]);
+    const streamed = reconcileSnapshot(followedUp, repo, [first, second, completed], later);
+    expect(streamed[repo].map(({ answer }) => answer)).toEqual([
+      first.answer, second.answer, newer.answer, completed.answer,
+    ]);
+    expect(streamed[repo].at(-1).id).toBe(followedUp[repo].at(-1).id);
+    expect(reconcileSnapshot(streamed, repo, [first, second, completed], later)).toBe(streamed);
+  });
+
   it("updates a matching tail draft even when an older answer already matches exactly", () => {
     const done = { question: "Q", answer: "Done" };
     const draft = { question: "Q", answer: "Do" };
