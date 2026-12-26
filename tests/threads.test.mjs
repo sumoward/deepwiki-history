@@ -15,6 +15,13 @@ describe("DeepWikiHistory helpers", () => {
     expect(extractRepoKey("https://deepwiki.com/")).toBeNull();
   });
 
+  it("extracts repo pathnames and rejects the search route", () => {
+    const searchPath = "/search/51be51d1-552a-4a0b-90ef-02eb57116cd6";
+    expect(parseDeepWikiRepo("/facebook/react")).toBe("facebook/react");
+    expect(parseDeepWikiRepo(searchPath)).toBeNull();
+    expect(parseDeepWikiRepo(`https://deepwiki.com${searchPath}`)).toBeNull();
+  });
+
   it("upserts streaming answers in place and appends new questions", () => {
     let store = {};
     store = upsertExchange(store, "owner/repo", "How does auth work?", "It uses", "2026-12-22T10:00:00Z");
@@ -83,6 +90,23 @@ describe("reconcileSnapshot", () => {
     const newer = { question: "After the restored chat?", answer: "Newer answer" };
     const initial = reconcileSnapshot({}, repo, [earlier, first, second, newer], initialTime);
     expect(reconcileSnapshot(initial, repo, [first, second], later)).toBe(initial);
+  });
+
+  it("appends only the follow-up in an older search and updates its streaming answer", () => {
+    const newer = { question: "From a newer search?", answer: "Newer answer" };
+    const followUp = { question: first.question, answer: "A fresh answer" };
+    const completed = { ...followUp, answer: "A fresh answer, now complete" };
+    const initial = reconcileSnapshot({}, repo, [first, second, newer], initialTime);
+    const followedUp = reconcileSnapshot(initial, repo, [first, second, followUp], later);
+    expect(followedUp[repo].map(({ answer }) => answer)).toEqual([
+      first.answer, second.answer, newer.answer, followUp.answer,
+    ]);
+    const streamed = reconcileSnapshot(followedUp, repo, [first, second, completed], later);
+    expect(streamed[repo].map(({ answer }) => answer)).toEqual([
+      first.answer, second.answer, newer.answer, completed.answer,
+    ]);
+    expect(streamed[repo].at(-1).id).toBe(followedUp[repo].at(-1).id);
+    expect(reconcileSnapshot(streamed, repo, [first, second, completed], later)).toBe(streamed);
   });
 
   it("updates a matching tail draft even when an older answer already matches exactly", () => {
