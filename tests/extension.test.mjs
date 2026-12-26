@@ -305,6 +305,35 @@ describe("content capture", () => {
     expect(sent.map(({ repo }) => repo)).toEqual(["facebook/react", "vuejs/core", "vuejs/core"]);
     expect(sent[2]).toEqual(sent[1]);
   });
+
+  it("skips a lingering linkless turn after changing repos until it clears or changes", async () => {
+    const old = liveTurn(0, { ...exchange });
+    const changed = liveTurn(1, { question: "Another question?", answer: "Old repo answer." });
+    const turns = [old, changed];
+    const sent = [];
+    const capture = start([], {
+      runtime: { async sendMessage(snapshot) { sent.push(snapshot); return { ok: true }; } },
+    }, { url: "https://deepwiki.com/facebook/react", turns });
+
+    await capture.timers.flush();
+    expect(sent.map(({ repo }) => repo)).toEqual(["facebook/react"]);
+    capture.window.location.href = "https://deepwiki.com/vuejs/core";
+    capture.listeners.currententrychange();
+    await capture.timers.flush();
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent).toHaveLength(1);
+
+    turns.shift();
+    changed.body.innerText = "New repo answer.";
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent[1]).toEqual({
+      type: "UPSERT_SNAPSHOT",
+      repo: "vuejs/core",
+      exchanges: [{ question: "Another question?", answer: "New repo answer." }],
+    });
+  });
 });
 
 describe("background storage", () => {

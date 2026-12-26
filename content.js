@@ -12,6 +12,7 @@
   let lastCollectedSignature = "";
   let staleSignature = "";
   const liveSignatures = new Map();
+  let liveTurnOrigins = new Map();
 
   function isVisible(el) {
     return el.getClientRects().length && !el.closest("[hidden], [aria-hidden='true']");
@@ -29,6 +30,7 @@
 
   function collectLiveSnapshots(turns, pageRepo) {
     const snapshots = new Map();
+    const origins = new Map();
     let linkedPageRepo;
     for (const turn of turns) {
       if (!isVisible(turn)) continue;
@@ -47,13 +49,18 @@
       if (!question) continue;
 
       const turnRepo = findLinkedRepo(turn);
-      if (pageRepo && turnRepo && turnRepo !== pageRepo) continue;
       if (!pageRepo && !turnRepo && linkedPageRepo === undefined) linkedPageRepo = findLinkedRepo(document);
       const repo = pageRepo || turnRepo || linkedPageRepo;
+      const previous = liveTurnOrigins.get(turn);
+      const previousRepo = previous?.question === question && previous.answer === answer ? previous.repo : null;
+      const originRepo = turnRepo || previousRepo || repo;
+      if (originRepo) origins.set(turn, { repo: originRepo, question, answer });
       if (!repo) continue;
+      if (originRepo !== repo) continue;
       if (!snapshots.has(repo)) snapshots.set(repo, []);
       snapshots.get(repo).push({ question, answer });
     }
+    liveTurnOrigins = origins;
     return snapshots;
   }
 
@@ -106,6 +113,7 @@
       return;
     }
     liveSignatures.clear();
+    liveTurnOrigins.clear();
     const pairs = repo ? collectVisibleExchanges() : [];
     const signature = pairs.length ? JSON.stringify(pairs) : "";
     if (repo !== lastRepo) {
