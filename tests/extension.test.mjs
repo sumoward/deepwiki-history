@@ -33,12 +33,51 @@ function makeTimers() {
 }
 
 describe("content capture", () => {
-  function start(nodes, chrome) {
+  const searchUrl = "https://deepwiki.com/search/51be51d1-552a-4a0b-90ef-02eb57116cd6";
+  const repoLink = (pathname) => Object.assign(new URL(pathname, searchUrl), visible());
+
+  function visible(hidden = false) {
+    return {
+      getClientRects: () => [{}],
+      closest: (selector) => hidden && selector.includes("[hidden]") ? {} : null,
+    };
+  }
+
+  function liveTurn(index, { question, answer, link, hidden } = {}) {
+    const panel = { innerText: answer?.trim() ? "Thought Process" : "Thinking..." };
+    const reasoning = { ...visible(), innerText: "Internal research notes.", closest: () => panel };
+    const body = { ...visible(), innerText: answer };
+    const heading = {
+      ...visible(),
+      cloneNode() {
+        let buttonText = "Copy link to query";
+        return {
+          get textContent() { return question + buttonText; },
+          querySelectorAll: (selector) => selector === "button" ? [{ remove() { buttonText = ""; } }] : [],
+        };
+      },
+    };
+    return {
+      ...visible(hidden),
+      index,
+      body,
+      links: link ? [repoLink(link)] : [],
+      contains: (element) => element === panel,
+      querySelector: (selector) => selector === "span.text-xl" ? heading : null,
+      querySelectorAll(selector) {
+        if (selector === ".prose-custom") return [reasoning, body];
+        if (selector.startsWith("a[href")) return this.links;
+        return [];
+      },
+    };
+  }
+
+  function start(nodes, chrome, { url = "https://deepwiki.com/owner/one", turns = [], pageLinks = [] } = {}) {
     const timers = makeTimers();
     let onMutation;
     const listeners = {};
     const window = {
-      location: { href: "https://deepwiki.com/owner/one" },
+      location: new URL(url),
       navigation: { addEventListener(event, fn) { listeners[event] = fn; } },
       addEventListener(event, fn) { listeners[event] = fn; },
     };
@@ -49,6 +88,8 @@ describe("content capture", () => {
       document: {
         body: {},
         querySelectorAll(selector) {
+          if (selector === '[data-query-display="true"]') return turns;
+          if (selector.startsWith("a[href")) return [...pageLinks, ...turns.flatMap((turn) => turn.links)];
           return nodes.filter((node) => selector.includes(`[data-message-role='${node.role}']`));
         },
       },
@@ -150,6 +191,119 @@ describe("content capture", () => {
     capture.onMutation();
     await capture.timers.flush();
     expect(stored[key]["owner/one"][0]).toMatchObject(exchange);
+  });
+
+  it("captures only completed, visible search turns under their linked repo", async () => {
+    const question = "What is the main entry point for React Fiber?";
+    const answer = "The package-level entry point is packages/react-reconciler/index.js.";
+    const first = liveTurn(0, { question, answer, link: "/facebook/react" });
+    const second = liveTurn(1, {
+      question: "How does updateContainer schedule work?",
+      answer: " ",
+      link: "/facebook/react",
+    });
+    const hidden = liveTurn(2, { ...exchange, link: "/facebook/react", hidden: true });
+    const blank = liveTurn(3, { question: " ", answer, link: "/facebook/react" });
+    const sent = [];
+    const capture = start([], {
+      runtime: { async sendMessage(snapshot) { sent.push(snapshot); return { ok: true }; } },
+    }, { url: searchUrl, turns: [first, second, hidden, blank] });
+
+    await capture.timers.flush();
+    expect(sent).toEqual([{
+      type: "UPSERT_SNAPSHOT", repo: "facebook/react", exchanges: [{ question, answer }],
+    }]);
+    second.body.innerText = "It enqueues an update.";
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent[1].exchanges).toEqual([
+      { question, answer },
+      { question: "How does updateContainer schedule work?", answer: second.body.innerText },
+    ]);
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("persists the restored search transcript through the service worker on the initial scan", async () => {
+    let stored = {};
+    let listener;
+    const chrome = {
+      runtime: {
+        onMessage: { addListener(fn) { listener = fn; } },
+        sendMessage(message) {
+          return new Promise((resolve) => listener(message, {}, resolve));
+        },
+      },
+      storage: {
+        local: { async get() { return stored; }, async set(value) { stored = value; } },
+      },
+    };
+    load("background.js", { chrome, importScripts() {} });
+    const second = { question: "How does updateContainer schedule work?", answer: "It enqueues an update." };
+    const turns = [
+      liveTurn(0, { ...exchange, link: "/facebook/react" }),
+      liveTurn(1, { ...second, link: "/facebook/react" }),
+    ];
+    const capture = start([], chrome, { url: searchUrl, turns });
+    await capture.timers.flush();
+    expect(Object.keys(stored[key])).toEqual(["facebook/react"]);
+    expect(stored[key]["facebook/react"].map(({ question, answer }) => ({ question, answer }))).toEqual([
+      exchange, second,
+    ]);
+  });
+
+  it("uses an unambiguous page link as fallback and keeps explicit turn repos separate", async () => {
+    const turns = [
+      liveTurn(0, { ...exchange, link: "/search/another-thread" }),
+      liveTurn(1, { ...exchange, link: "/facebook/react" }),
+    ];
+    const pageLinks = [repoLink("/")];
+    const sent = [];
+    const capture = start([], {
+      runtime: { async sendMessage(snapshot) { sent.push(snapshot); return { ok: true }; } },
+    }, { url: searchUrl, turns, pageLinks });
+
+    await capture.timers.flush();
+    expect(sent.map(({ repo, exchanges }) => [repo, exchanges])).toEqual([
+      ["facebook/react", [exchange, exchange]],
+    ]);
+
+    pageLinks.push(repoLink("/vuejs/core"));
+    turns.push(liveTurn(2, { ...exchange, link: "/vuejs/core" }));
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent.slice(1).map(({ repo, exchanges }) => [repo, exchanges])).toEqual([
+      ["facebook/react", [exchange]],
+      ["vuejs/core", [exchange]],
+    ]);
+  });
+
+  it("does not attribute an old live turn to the new repo during SPA navigation and retries failed saves", async () => {
+    const turns = [liveTurn(0, { ...exchange, link: "/facebook/react" })];
+    const sent = [];
+    const capture = start([], {
+      runtime: {
+        async sendMessage(snapshot) {
+          sent.push(snapshot);
+          return { ok: sent.length !== 2 };
+        },
+      },
+    }, { url: searchUrl, turns });
+    await capture.timers.flush();
+    capture.window.location.href = "https://deepwiki.com/vuejs/core";
+    capture.listeners.currententrychange();
+    await capture.timers.flush();
+    expect(sent.map(({ repo }) => repo)).toEqual(["facebook/react"]);
+
+    turns[0] = liveTurn(0, { ...exchange, link: "/vuejs/core" });
+    capture.window.location.href = "https://deepwiki.com/search/another-thread";
+    capture.listeners.currententrychange();
+    await capture.timers.flush();
+    capture.onMutation();
+    await capture.timers.flush();
+    expect(sent.map(({ repo }) => repo)).toEqual(["facebook/react", "vuejs/core", "vuejs/core"]);
+    expect(sent[2]).toEqual(sent[1]);
   });
 });
 

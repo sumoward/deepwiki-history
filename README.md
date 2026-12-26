@@ -29,6 +29,8 @@ bun test
 
 Use a test Chrome profile or history you can safely delete.
 
+After editing the extension, click **Reload** on its card in `chrome://extensions` first, then refresh the DeepWiki tab to inject the updated scripts.
+
 1. Load the unpacked extension, open a live DeepWiki repository (for example, [CognitionAI/devin-cli](https://deepwiki.com/CognitionAI/devin-cli)), and ask two questions. While the second answer streams, reopen the popup to check that the earlier turn isn't duplicated. Once the answer finishes, export Markdown and confirm both questions and final answers are present.
 2. Reload the repo page and confirm existing history is still in the popup. If the site restores the same transcript you just saved, confirm it doesn't create duplicate turns.
 3. Follow a DeepWiki link to a different repository without reloading the tab if the site supports it. Ask another question and confirm it appears under the new repository. Ask on both repos in separate tabs around the same time and confirm both saves appear.

@@ -15,6 +15,13 @@ describe("DeepWikiHistory helpers", () => {
     expect(extractRepoKey("https://deepwiki.com/")).toBeNull();
   });
 
+  it("extracts repo pathnames and rejects the search route", () => {
+    const searchPath = "/search/51be51d1-552a-4a0b-90ef-02eb57116cd6";
+    expect(parseDeepWikiRepo("/facebook/react")).toBe("facebook/react");
+    expect(parseDeepWikiRepo(searchPath)).toBeNull();
+    expect(parseDeepWikiRepo(`https://deepwiki.com${searchPath}`)).toBeNull();
+  });
+
   it("upserts streaming answers in place and appends new questions", () => {
     let store = {};
     store = upsertExchange(store, "owner/repo", "How does auth work?", "It uses", "2026-12-22T10:00:00Z");
